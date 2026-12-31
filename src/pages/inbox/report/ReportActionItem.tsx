@@ -362,6 +362,7 @@ function ReportActionItem({
                 parentHierarchicalReports: reportsParentHierarchy,
                 relatedReportActions: allReportActions,
                 chatReportActions: sendMoneyChatReportActions,
+                iouReportActions: allReportActions?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${report?.reportID}`],
             });
             return;
         }

@@ -4,6 +4,7 @@ import OnyxListItemProvider from '@components/OnyxListItemProvider';
 
 import useDeleteTransactions from '@hooks/useDeleteTransactions';
 
+import * as DeleteMoneyRequestActions from '@libs/actions/IOU/DeleteMoneyRequest';
 import {updateSplitTransactions} from '@libs/actions/IOU/SplitTransactionUpdate';
 import {WRITE_COMMANDS} from '@libs/API/types';
 import {buildOptimisticIOUReportAction} from '@libs/ReportUtils';
@@ -147,6 +148,45 @@ describe('useDeleteTransactions', () => {
 
         // And the expense is removed from Onyx once the request succeeds
         await expect(getOnyxValue(`${ONYXKEYS.COLLECTION.TRANSACTION}${transactionID}`)).resolves.toBeFalsy();
+    });
+
+    it("passes the expense report's actions from the Onyx collection to deleteMoneyRequest", async () => {
+        // Given an expense on an expense report that also holds a comment
+        const expenseReport = createExpenseReport(1);
+        const transactionID = 'transaction';
+        const transaction: Transaction = {
+            transactionID,
+            amount: -10000,
+            currency: 'USD',
+            merchant: 'Test Merchant',
+            comment: {comment: 'Test comment'},
+            created: DateUtils.getDBTime(),
+            reportID: expenseReport.reportID,
+        };
+        const commentAction: ReportAction<typeof CONST.REPORT.ACTIONS.TYPE.ADD_COMMENT> = {
+            reportActionID: 'comment',
+            actionName: CONST.REPORT.ACTIONS.TYPE.ADD_COMMENT,
+            created: DateUtils.getDBTime(),
+            message: [{type: CONST.REPORT.MESSAGE.TYPE.COMMENT, html: 'Receipts are attached', text: 'Receipts are attached'}],
+        };
+        await Onyx.merge(`${ONYXKEYS.COLLECTION.REPORT}${expenseReport.reportID}`, expenseReport);
+        await Onyx.merge(`${ONYXKEYS.COLLECTION.TRANSACTION}${transactionID}`, transaction);
+        await Onyx.merge(`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${expenseReport.reportID}`, {[commentAction.reportActionID]: commentAction});
+        await waitForBatchedUpdates();
+        const deleteMoneyRequestSpy = jest.spyOn(DeleteMoneyRequestActions, 'deleteMoneyRequest').mockImplementation(() => {});
+
+        const {result} = renderHook(() => useDeleteTransactions({report: expenseReport, reportActions: []}), {wrapper: OnyxListItemProvider});
+        await waitForBatchedUpdates();
+
+        // When the expense is deleted
+        act(() => {
+            result.current.deleteTransactions([transactionID], {}, {});
+        });
+        await waitForBatchedUpdates();
+
+        // Then the delete gets the report's actions the hook already reads, which it marks as deleted when the report goes away
+        expect(deleteMoneyRequestSpy).toHaveBeenCalledWith(expect.objectContaining({iouReportActions: expect.objectContaining({[commentAction.reportActionID]: commentAction})}));
+        deleteMoneyRequestSpy.mockRestore();
     });
 
     it('finds the IOU action in the Onyx collection when the passed report actions miss it', async () => {

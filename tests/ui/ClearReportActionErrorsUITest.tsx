@@ -434,11 +434,13 @@ describe('ClearReportActionErrors UI', () => {
             await waitForBatchedUpdatesWithAct();
 
             // Then the cleanup receives the live report actions, which its error-clearing walk reads instead of the module-level fallback,
+            // the report's own actions, which it marks as deleted when the report goes away,
             // and the report's transactions, which it needs to decide whether the report goes away with the payment
             expect(spy).toHaveBeenCalledTimes(1);
             const callParams = spy.mock.calls.at(0)?.at(0);
             expect(callParams?.transactionID).toBe(SEND_MONEY_TRANSACTION_ID);
             expect(callParams?.relatedReportActions?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${REPORT_ID}`]?.[REPORT_ACTION_ID]).toBeDefined();
+            expect(callParams?.iouReportActions?.[REPORT_ACTION_ID]).toBeDefined();
             expect(callParams?.iouReportTransactions.map(({transactionID}) => transactionID)).toEqual([SEND_MONEY_TRANSACTION_ID]);
             spy.mockRestore();
         });

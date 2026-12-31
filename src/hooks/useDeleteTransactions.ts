@@ -445,6 +445,7 @@ function useDeleteTransactions({report, reportActions, policy}: UseDeleteTransac
                 transactionThreadReport,
                 transactionThreadReportActions: allReportActions?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${transactionThreadReport?.reportID}`],
                 chatReportActions: allReportActions?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${chatIOUReportID}`],
+                iouReportActions: allReportActions?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${iouReport?.reportID}`],
                 transactions: duplicateTransactions,
                 violations: duplicateTransactionViolations,
                 iouReport,

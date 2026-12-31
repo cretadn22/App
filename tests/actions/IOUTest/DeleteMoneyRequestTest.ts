@@ -18,6 +18,7 @@ import CONST from '@src/CONST';
 import IntlStore from '@src/languages/IntlStore';
 import OnyxUpdateManager from '@src/libs/actions/OnyxUpdateManager';
 import DateUtils from '@src/libs/DateUtils';
+import Navigation from '@src/libs/Navigation/Navigation';
 import ONYXKEYS from '@src/ONYXKEYS';
 import ROUTES from '@src/ROUTES';
 import type {IntroSelected, Policy, Report, TransactionViolations} from '@src/types/onyx';
@@ -680,6 +681,7 @@ describe('actions/IOU/DeleteMoneyRequest', () => {
                     isSingleTransactionView: true,
                     parentHierarchicalReports,
                     relatedReportActions,
+                    iouReportActions: relatedReportActions?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${iouReport.reportID}`],
                 });
             }
             await waitForBatchedUpdates();
@@ -2476,6 +2478,118 @@ describe('actions/IOU/DeleteMoneyRequest', () => {
             const chatReportActionsInOnyx = await getOnyxValue(`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${chatReport.reportID}`);
             expect(chatReportActionsInOnyx?.[PREVIEW_ACTION_ID]).toBeUndefined();
             mockFetch?.resume?.();
+        });
+    });
+
+    describe('deleting the last expense of a report with iouReportActions', () => {
+        const TEST_USER_ACCOUNT_ID = 1;
+        const TEST_USER_LOGIN = 'test@email.com';
+        const COMMENT_ACTION_ID = 'iou-report-comment-threading-test';
+
+        /**
+         * Seeds Onyx with an expense report holding a single expense. The report's actions, the expense and a comment,
+         * are only returned and never written to Onyx, so the deprecated report actions fallback can't find the comment.
+         */
+        async function setUpExpenseReportWithComment(seed: number) {
+            const chatReport: Report = {...createRandomReport(seed, undefined), type: CONST.REPORT.TYPE.CHAT};
+            const expenseReport: Report = {
+                ...createRandomReport(seed + 1, undefined),
+                type: CONST.REPORT.TYPE.EXPENSE,
+                chatReportID: chatReport.reportID,
+                total: 100,
+                currency: CONST.CURRENCY.USD,
+            };
+            const transaction: Transaction = {...createRandomTransaction(seed), amount: 100, currency: CONST.CURRENCY.USD, reportID: expenseReport.reportID, reimbursable: true};
+            const moneyRequestAction: ReportAction<typeof CONST.REPORT.ACTIONS.TYPE.IOU> = {
+                ...createRandomReportAction(seed),
+                actionName: CONST.REPORT.ACTIONS.TYPE.IOU,
+                reportID: expenseReport.reportID,
+                childReportID: undefined,
+                originalMessage: {amount: transaction.amount, currency: transaction.currency, type: CONST.IOU.REPORT_ACTION_TYPE.CREATE},
+                message: undefined,
+                previousMessage: undefined,
+            };
+            const commentAction: ReportAction<typeof CONST.REPORT.ACTIONS.TYPE.ADD_COMMENT> = {
+                reportActionID: COMMENT_ACTION_ID,
+                actionName: CONST.REPORT.ACTIONS.TYPE.ADD_COMMENT,
+                created: '2024-01-02 00:00:00',
+                message: [{type: CONST.REPORT.MESSAGE.TYPE.COMMENT, html: 'Receipts are attached', text: 'Receipts are attached'}],
+            };
+            await Onyx.merge(`${ONYXKEYS.COLLECTION.TRANSACTION}${transaction.transactionID}`, transaction);
+            await Onyx.merge(`${ONYXKEYS.COLLECTION.REPORT}${chatReport.reportID}`, chatReport);
+            await Onyx.merge(`${ONYXKEYS.COLLECTION.REPORT}${expenseReport.reportID}`, expenseReport);
+            await waitForBatchedUpdates();
+
+            const iouReportActions: ReportActions = {[moneyRequestAction.reportActionID]: moneyRequestAction, [COMMENT_ACTION_ID]: commentAction};
+            return {chatReport, expenseReport, transaction, moneyRequestAction, iouReportActions};
+        }
+
+        it('deleteMoneyRequest marks the comment supplied via iouReportActions as deleted', async () => {
+            // Given an expense report whose comment is only available through iouReportActions
+            const {chatReport, expenseReport, transaction, moneyRequestAction, iouReportActions} = await setUpExpenseReportWithComment(80);
+
+            // When its only expense is deleted, which removes the whole report
+            mockFetch?.pause?.();
+            deleteMoneyRequest({
+                isArchivedIOUReport: false,
+                isChatIOUReportArchived: false,
+                transactionThreadReportActions: undefined,
+                getCurrencyDecimals: getCurrencyDecimalsLocal,
+                transactionID: transaction.transactionID,
+                reportAction: moneyRequestAction,
+                transactions: {},
+                violations: {},
+                iouReport: expenseReport,
+                iouReportTransactions: [transaction],
+                chatReport,
+                transactionThreadReport: undefined,
+                allTransactionViolationsParam: {},
+                currentUserAccountID: TEST_USER_ACCOUNT_ID,
+                currentUserEmail: TEST_USER_LOGIN,
+                iouReportActions,
+            });
+            await waitForBatchedUpdates();
+
+            // Then the comment is optimistically marked as deleted with the report. Onyx has no actions for the report,
+            // so the comment can only come from the passed actions.
+            const iouReportActionsInOnyx = await getOnyxValue(`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${expenseReport.reportID}`);
+            expect(iouReportActionsInOnyx?.[COMMENT_ACTION_ID]?.pendingAction).toBe(CONST.RED_BRICK_ROAD_PENDING_ACTION.DELETE);
+            mockFetch?.resume?.();
+        });
+
+        it('cleanUpMoneyRequest marks the comment supplied via iouReportActions as deleted', async () => {
+            // Given an expense report whose comment is only available through iouReportActions
+            const {chatReport, expenseReport, transaction, moneyRequestAction, iouReportActions} = await setUpExpenseReportWithComment(83);
+
+            // When its only expense is cleaned up locally, which removes the whole report
+            cleanUpMoneyRequest({
+                transactionID: transaction.transactionID,
+                currentUserAccountID: TEST_USER_ACCOUNT_ID,
+                reportAction: moneyRequestAction,
+                reportID: expenseReport.reportID,
+                transactionThreadReport: undefined,
+                iouReport: expenseReport,
+                iouReportTransactions: [transaction],
+                chatReport,
+                isChatIOUReportArchived: false,
+                originalReportID: expenseReport.reportID,
+                getCurrencyDecimals: getCurrencyDecimalsLocal,
+                isOffline: false,
+                parentHierarchicalReports: undefined,
+                relatedReportActions: undefined,
+                iouReportActions,
+            });
+            await waitForBatchedUpdates();
+
+            // The cleanup writes the report's actions after navigating back, so run that callback to get the write to happen
+            const [, goBackOptions] = jest.mocked(Navigation.goBack).mock.calls.at(-1) ?? [];
+            await goBackOptions?.afterTransition?.();
+            await waitForBatchedUpdates();
+
+            // Then the comment is marked as deleted with the report. Onyx has no actions for the report,
+            // so the comment can only come from the passed actions.
+            const iouReportActionsInOnyx = await getOnyxValue(`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${expenseReport.reportID}`);
+            expect(iouReportActionsInOnyx?.[COMMENT_ACTION_ID]?.pendingAction).toBe(CONST.RED_BRICK_ROAD_PENDING_ACTION.DELETE);
         });
     });
 

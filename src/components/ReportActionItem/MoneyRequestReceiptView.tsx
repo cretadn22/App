@@ -579,6 +579,9 @@ function MoneyRequestReceiptView({
                     parentHierarchicalReports: reportsParentHierarchy,
                     relatedReportActions,
                     chatReportActions: chatIOUReportActions,
+                    // The IOU report is normally the thread's parent. When it isn't (a moved expense with a stale IOUReportID),
+                    // the parent's actions belong to another report, so the cleanup falls back to its own lookup.
+                    iouReportActions: iouReport?.reportID === parentReportID ? parentReportActions : undefined,
                 });
                 return;
             }

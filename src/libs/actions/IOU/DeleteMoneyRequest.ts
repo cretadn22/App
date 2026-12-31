@@ -90,6 +90,12 @@ type DeleteMoneyRequestFunctionParams = {
     getCurrencyDecimals: CurrencyListActionsContextType['getCurrencyDecimals'];
     chatReportActions?: OnyxEntry<OnyxTypes.ReportActions>;
 
+    /**
+     * Actions of `iouReport`, marked as deleted when the delete removes the whole report. Optional only because deleteTrackExpense
+     * doesn't pass them yet, tracked in https://github.com/Expensify/App/issues/66522
+     */
+    iouReportActions?: OnyxEntry<OnyxTypes.ReportActions>;
+
     /** Delays the write and its optimistic data until it settles. READs started meanwhile wait for the write. */
     writeBarrier?: WriteReadyBarrier;
 };
@@ -109,6 +115,9 @@ type PrepareToCleanUpMoneyRequestParams = {
     policy?: OnyxEntry<OnyxTypes.Policy>;
     currentUserAccountID: number;
     chatReportActions?: OnyxEntry<OnyxTypes.ReportActions>;
+
+    /** Actions of `iouReport`, marked as deleted when the delete removes the whole report */
+    iouReportActions: OnyxEntry<OnyxTypes.ReportActions>;
 };
 
 /** Builds the Onyx surface a delete needs to touch: updated report + preview action, thread/report deletion flags, sticky-total marker. */
@@ -127,12 +136,12 @@ function prepareToCleanUpMoneyRequest({
     policy,
     currentUserAccountID,
     chatReportActions,
+    // Callers that pass undefined still read the actions from the deprecated Onyx.connect subscription, tracked in https://github.com/Expensify/App/issues/66522
+    iouReportActions = getAllReportActionsFromIOU()?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${iouReport?.reportID}`],
 }: PrepareToCleanUpMoneyRequestParams): PrepareToCleanUpMoneyRequestResult {
     const allTransactions = getAllTransactions();
-    const allReportActions = getAllReportActionsFromIOU();
 
     // STEP 1: Get all collections we're updating
-    const iouReportID = iouReport?.reportID;
     const reportPreviewAction = getReportPreviewReportAction(iouReport?.chatReportID, iouReport?.reportID, chatReportActions);
     const transaction = allTransactions[`${ONYXKEYS.COLLECTION.TRANSACTION}${transactionID}`];
     const isTransactionOnHold = isOnHold(transaction);
@@ -178,7 +187,6 @@ function prepareToCleanUpMoneyRequest({
     const transactionIDsPendingDeletionSet = transactionIDsPendingDeletion ? new Set(transactionIDsPendingDeletion) : undefined;
     const shouldDeleteIOUReport = iouReportTransactions.filter((trans) => !transactionIDsPendingDeletionSet?.has(trans.transactionID)).length === 1;
 
-    const iouReportActions = allReportActions?.[`${ONYXKEYS.COLLECTION.REPORT_ACTIONS}${iouReportID}`];
     if (shouldDeleteIOUReport) {
         for (const [reportActionID, reportActionData] of Object.entries(iouReportActions ?? {})) {
             if (
@@ -387,6 +395,8 @@ function getNavigationUrlOnMoneyRequestDelete({
         getCurrencyDecimals,
         currentUserAccountID,
         chatReportActions,
+        // Only the deletion flags are read here, and they don't depend on the IOU report's actions
+        iouReportActions: undefined,
     });
 
     // Determine which report to navigate back to
@@ -460,6 +470,9 @@ type CleanUpMoneyRequestParams = {
     parentHierarchicalReports: OnyxCollection<ReportHierarchyInfo>;
     relatedReportActions: OnyxCollection<OnyxTypes.ReportActions>;
     chatReportActions?: OnyxEntry<OnyxTypes.ReportActions>;
+
+    /** Actions of `iouReport`, marked as deleted when the cleanup removes the whole report */
+    iouReportActions: OnyxEntry<OnyxTypes.ReportActions>;
 };
 
 function cleanUpMoneyRequest({
@@ -480,6 +493,7 @@ function cleanUpMoneyRequest({
     parentHierarchicalReports,
     relatedReportActions,
     chatReportActions,
+    iouReportActions,
 }: CleanUpMoneyRequestParams) {
     const {shouldDeleteTransactionThread, shouldDeleteIOUReport, updatedReportAction, updatedIOUReport, updatedReportPreviewAction, transactionThreadID, reportPreviewAction} =
         prepareToCleanUpMoneyRequest({
@@ -495,6 +509,7 @@ function cleanUpMoneyRequest({
             policy,
             currentUserAccountID,
             chatReportActions,
+            iouReportActions,
         });
 
     const urlToNavigateBack = getNavigationUrlOnMoneyRequestDelete({
@@ -884,6 +899,7 @@ function deleteMoneyRequest({
     policy,
     getCurrencyDecimals,
     chatReportActions,
+    iouReportActions: iouReportActionsParam,
     writeBarrier,
 }: DeleteMoneyRequestFunctionParams) {
     if (!transactionID) {
@@ -916,6 +932,7 @@ function deleteMoneyRequest({
         policy,
         currentUserAccountID,
         chatReportActions,
+        iouReportActions: iouReportActionsParam,
     });
 
     // STEP 2: Build Onyx data
